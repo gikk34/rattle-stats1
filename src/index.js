@@ -7,6 +7,11 @@ let ready;
 const setup = env => ready ??= env.DB.batch([
   env.DB.prepare('CREATE TABLE IF NOT EXISTS totals (day TEXT NOT NULL, test INTEGER NOT NULL, event TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, test, event)) WITHOUT ROWID'),
   env.DB.prepare('CREATE TABLE IF NOT EXISTS tries (hour INTEGER PRIMARY KEY, n INTEGER NOT NULL)'),
+  env.DB.prepare('CREATE TABLE IF NOT EXISTS fixes (id TEXT PRIMARY KEY)'),
+  // once only: take out the one pretend solo game sent on 2026-12-29 to check the counter. Everyone else's rounds stay
+  env.DB.prepare("UPDATE totals SET n = n - 1 WHERE test = 1 AND day = '2026-12-29' AND event IN ('s|solo|hunt|4|120|b|0', 'f|solo') AND NOT EXISTS (SELECT 1 FROM fixes WHERE id = 'pretend-solo')"),
+  env.DB.prepare("INSERT OR IGNORE INTO fixes VALUES ('pretend-solo')"),
+  env.DB.prepare('DELETE FROM totals WHERE n < 1'),
 ]).catch(e => { ready = null; throw e; });
 
 async function count(req, env) {

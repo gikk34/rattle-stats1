@@ -2,6 +2,7 @@
   "name": "rattle-stats1",
   "main": "src/index.js",
   "compatibility_date": "2026-12-01",
+  "routes": [{ "pattern": "stats.rattlegame.com", "custom_domain": true }],
   "workers_dev": true,
   "assets": { "directory": "./public" },
   "d1_databases": [
