@@ -1,0 +1,11 @@
+{
+  "name": "rattle-stats1",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "assets": { "directory": "./public" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "rattle-stats", "database_id": "913fd813-a523-4af2-86e0-45b6dda55021" }
+  ],
+  "observability": { "enabled": false }
+}

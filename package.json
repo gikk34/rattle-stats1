@@ -1,0 +1,13 @@
+{
+  "name": "rattle-stats1",
+  "private": true,
+  "type": "module",
+  "scripts": { "deploy": "wrangler deploy", "dev": "wrangler dev" },
+  "devDependencies": { "wrangler": "4.177.0" },
+  "cloudflare": {
+    "bindings": {
+      "STATS_PASSWORD": { "description": "Make up a password for your private stats page, at least 12 characters. Save it on your phone, and don't share it." },
+      "DB": { "description": "Holds the daily totals. Leave this as it is." }
+    }
+  }
+}
