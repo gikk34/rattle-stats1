@@ -1,5 +1,5 @@
 /* Rattle play counts. One table: a number per day, per kind of event. No row describes a person or a visit. */
-const EVENT = /^(v\|(new|old|day|week|long)|link|share|cs|cf|s\|(day|dayl|sat|late)|s\|(solo\|G\|0|pass\|G\|[2-8]|live\|G\|([1-9]|1[0-2]))|f\|(solo|pass|live|day|dayl|sat|late)|q\|(solo|pass|live|day|dayl|sat|late)\|[eml])$/.source
+const EVENT = /^(v\|(new|old|day|week|long)|link|share|cs|cf|s\|(day|dayl|sat|late)|s\|(solo\|G\|0|pass\|G\|[2-8]|live\|G\|([1-9]|1[0-2]))|f\|(solo|pass|live|day|dayl|sat|late)|q\|(solo|pass|live|day|dayl|sat|late)\|[eml]|w\|(day|solo|pass|live)\|([5-9]\|[456]|18\|0)\|\d\d?)$/.source
   .replaceAll('G', '(hunt\\|[456]\\|(60|90|120|150|180)\\|[bB]?l?s?e?|(ladder|sudden)\\|[456]\\|0\\||run\\|0\\|0\\|)');
 const VALID = new RegExp(EVENT), MIN = 12, KEEP = 180 * 86400;
 const enc = new TextEncoder(), DAY = 864e5, iso = t => new Date(t).toISOString().slice(0, 10);
@@ -14,11 +14,14 @@ const setup = env => ready ??= env.DB.batch([
   env.DB.prepare('DELETE FROM totals WHERE n < 1'),
 ]).catch(e => { ready = null; throw e; });
 
+// words found on a ladder, w|who|words in it|board size|words found: nobody finds more words than it has
+const ladderOk = e => { const [a, , of, , k] = e.split('|'); return a !== 'w' || +k <= +of; };
+
 async function count(req, env) {
   const none = s => new Response(null, { status: s });
   const text = await req.text(); if (text.length > 2000) return none(413);
   let b; try { b = JSON.parse(text); } catch { return none(400); }
-  if (!b || !Array.isArray(b.events) || !b.events.length || b.events.length > 5 || !b.events.every(e => typeof e === 'string' && VALID.test(e))) return none(400);
+  if (!b || !Array.isArray(b.events) || !b.events.length || b.events.length > 5 || !b.events.every(e => typeof e === 'string' && VALID.test(e) && ladderOk(e))) return none(400);
   // the player's own date, as long as it is a date somewhere on earth right now
   const now = Date.now(), days = [iso(now - DAY), iso(now), iso(now + DAY)], day = days.includes(b.day) ? b.day : days[1];
   await setup(env);
@@ -57,6 +60,23 @@ const nice = d => new Date(d + 'T12:00Z').toLocaleDateString('en-US', { month: '
 const bar = (name, parts, max, text) => `<div class="row"><div class="lab"><span>${name}</span><span class="val">${text}</span></div><div class="track">${parts.map((v, i) => v ? `<i class="c${i}" style="width:${100 * v / max}%"></i>` : '').join('')}</div></div>`;
 const bars = rows => { const max = Math.max(1, ...rows.map(r => r[1])); return `<div class="bars">${rows.map(([k, v]) => bar(k, [v], max, num(v))).join('')}</div>`; };
 const key = names => `<div class="key">${names.map((n, i) => `<span><i class="c${i}"></i>${n}</span>`).join('')}</div>`;
+
+/* words found per ladder. rows: {who, of, size, k, n}, n tries that found k of the ladder's words */
+const GOAL = 3, one = x => (Math.round(x * 10) / 10).toFixed(1);
+const sum = rows => { const t = rows.reduce((a, r) => a + r.n, 0); return { t, avg: t ? rows.reduce((a, r) => a + r.k * r.n, 0) / t : 0, got: i => rows.reduce((a, r) => a + (r.k >= i ? r.n : 0), 0) }; };
+const tries = n => `${num(n)} ${n === 1 ? 'try' : 'tries'}`;
+function ladderCards(W) {
+  const own = W.filter(r => r.who !== 'live'), live = W.filter(r => r.who === 'live'), five = own.filter(r => r.of === 5), A = sum(five);
+  const steps = (rows, of) => { const s = sum(rows); return `<div class="bars">${Array.from({ length: of }, (_, i) => bar(`${i + 3} letters`, [s.got(i + 1)], s.t, `${pct(s.got(i + 1), s.t)}, ${num(s.got(i + 1))} of ${num(s.t)}`)).join('')}</div>`; };
+  const stuck = (rows, of) => { const s = sum(rows), at = Array.from({ length: of }, (_, i) => (i ? s.got(i) : s.t) - s.got(i + 1)), top = Math.max(...at); return !top ? 'Everyone has reached the top.' : at.filter(x => x === top).length > 1 ? 'No single word stops people most.' : `Most get stuck on the <b>${at.indexOf(top) + 3}-letter word</b>: ${num(top)} of ${tries(s.t)} ended there.`; };
+  const split = (list, of) => list.filter(([, rows]) => rows.length).map(([name, rows]) => { const s = sum(rows); return bar(name, [s.avg], of, `${one(s.avg)} of ${of}, ${tries(s.t)}`); }).join('');
+  const out = [card('Words found on 5-word ladders', 'Finished rounds only. Solo, Pass the phone and the 5-word dailies, catch-ups included.', A.t ? `<p><span class="num">${one(A.avg)}</span> of 5 on average, from ${tries(A.t)}. ${Math.abs(A.avg - GOAL) < .25 ? 'That’s about your goal of 3.' : A.avg > GOAL ? 'That’s above your goal of 3.' : 'That’s below your goal of 3.'}${A.t < 30 ? ' It’s still a small number of tries, so it can move a lot.' : ''}</p><p>${stuck(five, 5)}</p><h3>Found each word</h3>${steps(five, 5)}<h3>Average by board and kind</h3><div class="bars">${split([...[4, 5, 6].map(z => [`${z} × ${z}`, five.filter(r => r.size === z)]), ['Daily ladder', five.filter(r => r.who === 'day')], ['Solo', five.filter(r => r.who === 'solo')], ['Pass the phone', five.filter(r => r.who === 'pass')]], 5)}</div>` : '<p>Nobody has finished one in this period yet.</p>', 1)];
+  for (const [of, name] of [[6, 'Thursday ladder, 6 words on 5 × 5'], [7, 'Friday ladder, 7 words on 6 × 6']]) { const rows = own.filter(r => r.of === of), s = sum(rows); if (s.t) out.push(card(name, '', `<p><b>${one(s.avg)}</b> of ${of} on average, from ${tries(s.t)}.</p><p>${stuck(rows, of)}</p>${steps(rows, of)}`)); }
+  const run = own.filter(r => r.of === 18), R = sum(run);
+  if (R.t) out.push(card('Ladder run, 18 words on 3 boards', 'Solo, Pass the phone and the Saturday challenge.', `<p><b>${one(R.avg)}</b> of 18 on average, from ${tries(R.t)}.</p><div class="bars">${[['Finished board 1', 5], ['Finished board 2', 11], ['Finished all three', 18]].map(([n, i]) => bar(n, [R.got(i)], R.t, `${pct(R.got(i), R.t)}, ${num(R.got(i))} of ${num(R.t)}`)).join('')}</div>`));
+  if (live.length) out.push(card('Ladders in Play together', 'Kept apart, because a round of 5 words ends for everyone once one player finishes.', `<div class="bars">${split([['5-word ladders', live.filter(r => r.of === 5)]], 5)}${split([['Ladder run', live.filter(r => r.of === 18)]], 18)}</div>`));
+  return out.join('');
+}
 const card = (title, about, body, wide) => `<section class="card${wide ? ' wide' : ''}"><h2>${title}</h2>${about ? `<p class="soft">${about}</p>` : ''}${body}</section>`;
 
 async function stats(req, env) {
@@ -65,12 +85,12 @@ async function stats(req, env) {
   const end = Date.now(), days = Array.from({ length: span }, (_, i) => iso(end - (span - 1 - i) * DAY));
   const { results } = await env.DB.prepare('SELECT day, event, n FROM totals WHERE test = ? AND day >= ?').bind(test, days[0]).all();
   if (results.some(r => r.day > days.at(-1))) days.push(iso(end + DAY)); // it is already tomorrow for some players
-  const T = {}, add = (k, n) => T[k] = (T[k] || 0) + n, by = Object.fromEntries(days.map(d => [d, { new: 0, back: 0 }]));
+  const W = [], T = {}, add = (k, n) => T[k] = (T[k] || 0) + n, by = Object.fromEntries(days.map(d => [d, { new: 0, back: 0 }]));
   for (const { day, event, n } of results) {
     const [a, m, k, size, secs, x, g] = event.split('|');
     if (a === 'v') { add(event, n); if (by[day]) by[day][m === 'new' ? 'new' : 'back'] += n; }
     else if (a === 's') { add('s|' + m, n); if (k) { add('k|' + k, n); if (+size) add('z|' + size, n); if (k === 'hunt') { add('t|' + secs, n); for (const c of x) add('x|' + c, n); } if (m === 'live') add('g|' + Math.min(6, +g), n); } }
-    else add(event, n);
+    else { add(event, n); if (a === 'w') W.push({ who: m, of: +k, size: +size, k: +secs, n }); }
   }
   const t = k => T[k] || 0, modes = Object.keys(NAMES).map(m => ({ m, name: NAMES[m], s: t('s|' + m), f: Math.min(t('f|' + m), t('s|' + m)), q: ['e', 'm', 'l'].map(p => t(`q|${m}|${p}`)) })).filter(r => r.s || r.q.some(Boolean)).sort((a, b) => b.s - a.s);
   const S = modes.reduce((a, r) => a + r.s, 0), F = modes.reduce((a, r) => a + r.f, 0), nw = t('v|new'), bk = ['old', 'day', 'week', 'long'].reduce((a, k) => a + t('v|' + k), 0);
@@ -90,6 +110,8 @@ async function stats(req, env) {
   ${card('How soon people come back', 'Returning visits, by time since that phone last opened Rattle.', bars([['The day before', t('v|day')], ['2 to 7 days', t('v|week')], ['Over a week', t('v|long')], ['Played before counting began', t('v|old')]]))}
   ${card('Play together group size', 'Rounds, by number of phones when the round started.', bars([['1 phone', t('g|1')], ['2 phones', t('g|2')], ['3 phones', t('g|3')], ['4 phones', t('g|4')], ['5 phones', t('g|5')], ['6 or more', t('g|6')]].filter((r, i) => i || r[1])))}
   ${card('Shares and challenge links', 'Links to a daily count as that daily once opened, so only other challenge games are in the last two rows.', bars([['Share button tapped', t('share')], ['Challenge links opened', t('link')], ['Challenge games started', t('cs')], ['Challenge games finished', t('cf')]]))}</div>
+  <header id="ladders"><h2>Ladders</h2><p class="soft">How many words each player found. Counting began January 1, 2027.</p></header>
+  <div class="grid">${ladderCards(W)}</div>
   <header><h2>Settings people pick</h2><p class="soft">Play together, Solo and Pass the phone only, since the dailies have fixed settings.</p></header>
   <div class="grid">${card('Game', '', bars([['Word hunt', t('k|hunt')], ['Secret word ladder', t('k|ladder')], ['Ladder run', t('k|run')], ['Survival', t('k|sudden')]]))}
   ${card('Board size', 'Ladder run is left out because it uses all three.', bars([4, 5, 6].map(z => [`${z} × ${z}`, t('z|' + z)])))}
@@ -99,7 +121,7 @@ async function stats(req, env) {
 }
 
 const CSS = `:root{color-scheme:light dark;--bg:light-dark(#faf7f0,#17201b);--panel:light-dark(#fff,#212c26);--ink:light-dark(#231b12,#f3ecdc);--soft:light-dark(#655c50,#b8b9a9);--line:light-dark(#e3dbcb,#38463d);--track:light-dark(#eee8db,#2f3b34);--k0:light-dark(#1b7f5f,#2f9e78);--k1:light-dark(#d98a1f,#d08a2c);--k2:light-dark(#7a56b0,#a283d6)}
-*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}main{max-width:1080px;margin:auto;padding:24px 16px 48px;display:grid;gap:24px}h1{font-size:clamp(28px,6vw,40px);line-height:1.1;margin:0}h2{font-size:18px;margin:0}p{margin:0;max-width:68ch}header{display:grid;gap:12px}.soft{color:var(--soft);font-size:15px}a{color:inherit}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}main{max-width:1080px;margin:auto;padding:24px 16px 48px;display:grid;gap:24px}h1{font-size:clamp(28px,6vw,40px);line-height:1.1;margin:0}h2{font-size:18px;margin:0}h3{font-size:16px;margin:4px 0 0}p{margin:0;max-width:68ch}header{display:grid;gap:12px}.soft{color:var(--soft);font-size:15px}a{color:inherit}
 nav{display:flex;flex-wrap:wrap;gap:8px}nav a{min-height:44px;display:inline-flex;align-items:center;padding:0 14px;border:1px solid var(--line);border-radius:10px;text-decoration:none}nav a[aria-current]{background:var(--ink);color:var(--bg)}.gap{flex:1}.test{justify-self:start;border:2px solid var(--k1);border-radius:10px;padding:8px 14px;font-weight:600}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:16px}.wide{grid-column:1/-1}.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;display:grid;gap:12px;align-content:start}.num{font-size:32px;font-weight:650;line-height:1.1}
 .bars{display:grid;gap:12px}.row{display:grid;gap:4px}.lab{display:flex;justify-content:space-between;gap:12px}.val{text-align:end;font-variant-numeric:tabular-nums}.track{display:flex;gap:2px;height:14px;background:var(--track);border-radius:0 4px 4px 0;overflow:hidden}.track i{height:100%}.c0{background:var(--k0)}.c1{background:var(--k1)}.c2{background:var(--k2)}.key{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:15px}.key span{display:inline-flex;align-items:center;gap:6px}.key i{width:12px;height:12px;border-radius:3px}
